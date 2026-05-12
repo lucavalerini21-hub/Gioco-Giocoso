@@ -1,24 +1,30 @@
-# Gioco-Giocoso
+# School Run: La Campanella
 
-Benvenuti nel repository di Gioco-Giocoso! Qui troverai un semplice gioco del Tris (Tic-Tac-Toe) implementato in Python.
+Piattaforma: PC (Windows / Linux / Mac)
+Linguaggio: Python 3.10+ / Pygame 2.x
 
-## Come giocare
+## Descrizione
+"School Run: La Campanella" è un RPG a turni e avventura narrativa 2D. Il protagonista è Mena, un bambino delle elementari in perenne ritardo, che deve raggiungere la scuola prima che suoni la campanella.
 
-Per avviare il gioco, assicurati di avere Python installato sul tuo sistema e segui questi passaggi:
+## Meccaniche di Gioco
+- **Scelta del percorso**: Scegli tra Autobus (rischio Mal di Testa) o a piedi (incontro con Nicola).
+- **Combattimento a turni**: Utilizza oggetti scolastici in un sistema di combattimento con menù annidati.
+- **Status Effects**: Gestisci malus come Tosse, Bagnato e Mal di Testa.
+- **Multilingua**: Supporto completo per Italiano, Inglese e Spagnolo.
 
-1. Apri un terminale nella cartella del progetto.
-2. Esegui il comando:
+## Come avviare il gioco
+1. Assicurati di avere Python installato.
+2. Installa le dipendenze:
+   ```bash
+   pip install pygame
+   ```
+3. Avvia il gioco:
    ```bash
    python3 main.py
    ```
-3. Segui le istruzioni a schermo per inserire le tue mosse. Le posizioni sono numerate da 1 a 9, come mostrato di seguito:
 
-   ```
-    1 | 2 | 3
-   ---|---|---
-    4 | 5 | 6
-   ---|---|---
-    7 | 8 | 9
-   ```
-
-Divertiti!
+## Test
+Per eseguire i test unitari:
+```bash
+python3 tests.py
+```
