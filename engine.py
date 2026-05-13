@@ -2,6 +2,7 @@ import pygame
 from data_loader import DataLoader
 from entities import Character, Enemy
 from battle import BattleManager
+from assets import AssetManager
 
 class GameManager:
     def __init__(self, screen):
@@ -10,7 +11,20 @@ class GameManager:
         self.state_stack = ["TITLE"]
         self.data = DataLoader.load_data("data.json")
         self.language = "IT"
-        self.font = pygame.font.SysFont("comicsansms", 28)
+
+        # Try a few fonts for cross-platform compatibility
+        font_names = ["comicsansms", "arial", "freesans"]
+        self.font = None
+        for name in font_names:
+            try:
+                self.font = pygame.font.SysFont(name, 28)
+                break
+            except:
+                continue
+        if not self.font:
+            self.font = pygame.font.Font(None, 28)
+
+        self.init_assets()
 
         self.hero = Character(DataLoader.get_character("hero"))
         self.battle_mgr = None
@@ -21,6 +35,27 @@ class GameManager:
         ]
         self.dialogue_idx = 0
         self.show_choices = False
+
+    def init_assets(self):
+        am = AssetManager()
+        # Load Warrior
+        am.load_character("warrior", {
+            "IDLE": ("Warrior_Idle.png", 192, 192),
+            "RUN": ("Warrior_Run.png", 192, 192),
+            "ATTACK": ("Warrior_Attack1.png", 192, 192),
+            "HURT": ("Warrior_Attack2.png", 192, 192), # Using Attack2 as hurt for now or visual variety
+        })
+        # Load Archer
+        am.load_character("archer", {
+            "IDLE": ("Archer_Idle.png", 192, 192),
+            "RUN": ("Archer_Run.png", 192, 192),
+            "ATTACK": ("Archer_Shoot.png", 192, 192),
+            "HURT": ("Archer_Idle.png", 192, 192),
+        })
+        # Load Effects
+        am.load_effect("slash", "slash.png", 128, 128)
+        am.load_effect("punch", "punch.png", 128, 128)
+        am.load_effect("flame", "flamewallattack.png", 128, 128)
 
     def get_current_state(self):
         return self.state_stack[-1] if self.state_stack else None
@@ -57,7 +92,6 @@ class GameManager:
                         if self.dialogue_idx == len(self.dialogue_lines) - 1:
                             self.show_choices = True
                     elif self.show_choices:
-                        # Simple click regions for A or S
                         x, y = event.pos
                         if 100 < x < 300 and 400 < y < 450: # Allenamento
                             self.hero.strength += 5
@@ -80,8 +114,9 @@ class GameManager:
         if state == "TITLE":
             text = self.font.render(self.get_text("TITLE_START"), True, (255, 255, 255))
             self.screen.blit(text, (350, 350))
+            sub = self.font.render(self.get_text("TITLE_SUB"), True, (200, 200, 200))
+            self.screen.blit(sub, (320, 400))
         elif state == "EXPLORATION":
-            # Draw dialogue box
             pygame.draw.rect(self.screen, (255, 255, 255), (50, 300, 924, 200))
             pygame.draw.rect(self.screen, (0, 0, 0), (50, 300, 924, 200), 4)
             line = self.font.render(self.dialogue_lines[self.dialogue_idx], True, (0, 0, 0))

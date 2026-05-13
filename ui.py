@@ -1,4 +1,5 @@
 import pygame
+from assets import AssetManager
 
 class MenuNode:
     def __init__(self, action_data, data_loader):
@@ -27,24 +28,31 @@ class BattleMenu:
         self.font = game_manager.font
         self.rects = []
 
+        # Load sword background
+        self.sword_img = AssetManager().get_image("Swords.png")
+        # Slicing the sword atlas (assuming 64x128 per blade based on dimensions 448x640)
+        # Based on visual: 7 columns, 5 rows? Actually 448/64 = 7, 640/128 = 5.
+        self.blade = self.sword_img.subsurface((0, 0, 64, 128))
+
     def draw(self, screen):
         self.rects = []
         for i, level in enumerate(self.stack):
-            x = 50 + i * 160
+            x = 50 + i * 200
             for j, node in enumerate(level):
-                y = 300 + j * 50
-                rect = pygame.Rect(x, y, 150, 45)
+                y = 300 + j * 140
+                # Draw sword background
+                screen.blit(pygame.transform.scale(self.blade, (180, 130)), (x, y))
+
+                rect = pygame.Rect(x, y, 180, 130)
                 self.rects.append((rect, i, j))
 
-                pygame.draw.rect(screen, (255, 255, 255), rect)
-                pygame.draw.rect(screen, (0, 0, 0), rect, 2)
-                text = self.font.render(self.game_manager.get_text(node.name_key), True, (0, 0, 0))
-                screen.blit(text, (x + 5, y + 5))
+                text = self.font.render(self.game_manager.get_text(node.name_key), True, (255, 255, 255))
+                text_rect = text.get_rect(center=rect.center)
+                screen.blit(text, text_rect)
 
     def handle_click(self, pos):
         for rect, level_idx, node_idx in reversed(self.rects):
             if rect.collidepoint(pos):
-                # If we click on a previous level, collapse others
                 while len(self.stack) > level_idx + 1:
                     self.stack.pop()
 
@@ -52,7 +60,6 @@ class BattleMenu:
                 if node.is_terminal:
                     return node
                 elif node.is_item_menu:
-                    # Special handling for item menu if implemented
                     return node
                 else:
                     if len(self.stack) == level_idx + 1:
