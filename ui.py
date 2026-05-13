@@ -1,5 +1,6 @@
 import pygame
 from assets import AssetManager
+from settings import *
 
 class MenuNode:
     def __init__(self, action_data, data_loader):
@@ -21,33 +22,37 @@ class BattleMenu:
         self.nodes = []
         for aid in root_action_ids:
             data = data_loader.get_action(aid)
-            if data:
-                self.nodes.append(MenuNode(data, data_loader))
+            if data: self.nodes.append(MenuNode(data, data_loader))
         self.game_manager = game_manager
         self.stack = [self.nodes]
         self.font = game_manager.font
         self.rects = []
 
-        # Load sword background
+        # Slicing the sword atlas
         self.sword_img = AssetManager().get_image("Swords.png")
-        # Slicing the sword atlas (assuming 64x128 per blade based on dimensions 448x640)
-        # Based on visual: 7 columns, 5 rows? Actually 448/64 = 7, 640/128 = 5.
-        self.blade = self.sword_img.subsurface((0, 0, 64, 128))
+        self.blades = [
+            self.sword_img.subsurface((0, 0, 64, 128)),   # Blue
+            self.sword_img.subsurface((64, 0, 64, 128)),  # Red
+            self.sword_img.subsurface((128, 0, 64, 128)) # Gold
+        ]
 
     def draw(self, screen):
         self.rects = []
         for i, level in enumerate(self.stack):
-            x = 50 + i * 200
+            x = 30 + i * 210
+            blade = self.blades[i % len(self.blades)]
             for j, node in enumerate(level):
-                y = 300 + j * 140
-                # Draw sword background
-                screen.blit(pygame.transform.scale(self.blade, (180, 130)), (x, y))
+                y = 350 + j * 120
 
-                rect = pygame.Rect(x, y, 180, 130)
+                # Scale blade to fit text
+                scaled_blade = pygame.transform.scale(blade, (200, 100))
+                screen.blit(scaled_blade, (x, y))
+
+                rect = pygame.Rect(x, y, 200, 100)
                 self.rects.append((rect, i, j))
 
                 text = self.font.render(self.game_manager.get_text(node.name_key), True, (255, 255, 255))
-                text_rect = text.get_rect(center=rect.center)
+                text_rect = text.get_rect(center=(rect.centerx, rect.centery - 5))
                 screen.blit(text, text_rect)
 
     def handle_click(self, pos):
