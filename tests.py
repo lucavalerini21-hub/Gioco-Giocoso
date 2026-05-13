@@ -2,45 +2,41 @@ import unittest
 import pygame
 import os
 
+# Headless mode for testing
 os.environ['SDL_VIDEODRIVER'] = 'dummy'
 pygame.init()
 
-from combat import CombatSystem
-from data import LANGUAGES
+from entities import Character, Enemy
+from data_loader import DataLoader
+from battle import BattleManager
 
-class TestCombatMath(unittest.TestCase):
+class TestRPGSystems(unittest.TestCase):
     def setUp(self):
-        self.stats = {
-            "hp": 100, "max_hp": 100, "mp": 50, "max_mp": 50,
-            "speed": 10, "inventory": ["CORNETTO"], "status": []
-        }
-        self.enemies = [{"name": "TestEn", "hp": 50}]
-        # Ensure we have the text we expect
-        self.combat = CombatSystem(self.stats, self.enemies, LANGUAGES["it"])
+        # Mock screen for BattleManager which uses GameManager/font
+        self.screen = pygame.display.set_mode((10, 10))
+        from engine import GameManager
+        self.gm = GameManager(self.screen)
+        self.hero = Character(DataLoader.get_character("hero"))
+        self.enemy = Enemy(DataLoader.get_enemy("enemy_gray"))
 
-    def test_item_usage_hp(self):
-        self.stats["hp"] = 50
-        self.combat.use_item("CORNETTO")
-        self.assertEqual(self.stats["hp"], 80)
-        self.assertNotIn("CORNETTO", self.stats["inventory"])
+    def test_damage_calc(self):
+        initial_hp = self.enemy.hp
+        self.enemy.take_damage(20)
+        self.assertEqual(self.enemy.hp, initial_hp - 20)
+        self.assertEqual(self.enemy.anim_state, "HURT")
 
-    def test_enemy_death(self):
-        self.enemies[0]["hp"] = 10
-        # Instead of simulating click, call the outcome of the click directly to verify logic
-        # if click is too brittle with coordinates
-        target = self.enemies[0]
-        target["hp"] -= 20
-        if target["hp"] <= 0:
-            self.enemies.pop(0)
-        self.combat.state = "ACTION"
-        self.combat.update([]) # Trigger state check
-        self.assertEqual(len(self.enemies), 0)
-        self.assertEqual(self.combat.state, "WIN")
+    def test_battle_init(self):
+        bm = BattleManager(self.hero, [self.enemy], self.gm)
+        # Hero speed 12, enemy 10. Hero should be first.
+        self.assertEqual(bm.current_turn, self.hero)
+        self.assertEqual(bm.state, "PLAYER_TURN")
 
-    def test_status_damage(self):
-        self.stats["status"].append("TOSSE")
-        self.combat.update([])
-        self.assertEqual(self.stats["hp"], 95)
+    def test_turn_order(self):
+        fast_enemy = Enemy(DataLoader.get_enemy("enemy_gray"))
+        fast_enemy.speed = 100
+        bm = BattleManager(self.hero, [fast_enemy], self.gm)
+        self.assertEqual(bm.current_turn, fast_enemy)
+        self.assertEqual(bm.state, "ENEMY_TURN")
 
 if __name__ == "__main__":
     unittest.main()

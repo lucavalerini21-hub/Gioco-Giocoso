@@ -1,23 +1,23 @@
 import pygame
 import sys
-from engine import GameEngine
+from engine import GameManager
 
 def main():
     pygame.init()
-    screen = pygame.display.set_mode((960, 540))
-    pygame.display.set_caption("School Run: La Campanella")
+    screen = pygame.display.set_mode((1024, 768))
+    pygame.display.set_caption("Scuola di Cavalieri")
     clock = pygame.time.Clock()
 
-    engine = GameEngine(screen)
+    game = GameManager(screen)
 
-    while engine.running:
+    while game.is_running:
         events = pygame.event.get()
         for event in events:
             if event.type == pygame.QUIT:
-                engine.running = False
+                game.is_running = False
 
-        engine.update(events)
-        engine.draw()
+        game.update(events)
+        game.draw()
 
         pygame.display.flip()
         clock.tick(60)
