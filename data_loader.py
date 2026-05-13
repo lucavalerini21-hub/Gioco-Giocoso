@@ -1,4 +1,5 @@
 import json
+import os
 
 class DataLoader:
     _data = None
@@ -6,7 +7,10 @@ class DataLoader:
     @staticmethod
     def load_data(filepath="data.json"):
         if DataLoader._data is None:
-            with open(filepath, 'r') as f:
+            # Use absolute path relative to the script's directory
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            abs_path = os.path.join(script_dir, filepath)
+            with open(abs_path, 'r', encoding='utf-8') as f:
                 DataLoader._data = json.load(f)
         return DataLoader._data
 
