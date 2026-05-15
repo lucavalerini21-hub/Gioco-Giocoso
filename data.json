@@ -1,150 +1,154 @@
 {
-    "characters": [
+    "classes": [
         {
-            "id": "hero",
-            "name": "HERO_Mena",
+            "id": "adventurer",
+            "name": "Avventuriero",
+            "hp": 100,
+            "mp": 40,
+            "atk": 15,
+            "def": 10,
+            "spd": 12,
+            "actions": ["attack_basic", "precise_strike", "defend", "item_root"]
+        },
+        {
+            "id": "warrior",
+            "name": "Guerriero",
             "hp": 120,
-            "mp": 60,
-            "strength": 15,
-            "speed": 12
+            "mp": 20,
+            "atk": 20,
+            "def": 12,
+            "spd": 10,
+            "actions": ["heavy_attack", "fury", "defend", "item_root"]
+        },
+        {
+            "id": "knight",
+            "name": "Cavaliere",
+            "hp": 140,
+            "mp": 30,
+            "atk": 12,
+            "def": 20,
+            "spd": 8,
+            "actions": ["attack_basic", "holy_shield", "defend", "item_root"]
+        },
+        {
+            "id": "tsyr",
+            "name": "Tsyr",
+            "hp": 80,
+            "mp": 80,
+            "atk": 10,
+            "def": 8,
+            "spd": 20,
+            "actions": ["attack_basic", "arcane_magic", "shadow_summon", "item_root"]
         }
     ],
     "enemies": [
         {
-            "id": "enemy_gray",
-            "name": "ENEMY_GRAY",
-            "hp": 50,
+            "id": "slime",
+            "name": "Slime",
+            "hp": 30,
             "mp": 0,
-            "strength": 8,
-            "speed": 10,
-            "actions": ["ATTACK_BASIC"]
+            "atk": 5,
+            "def": 5,
+            "spd": 5,
+            "actions": ["attack_basic"],
+            "xp": 15
         },
         {
-            "id": "green_axe",
-            "name": "ENEMY_GREEN_AXE",
-            "hp": 150,
-            "mp": 20,
-            "strength": 18,
-            "speed": 8,
-            "actions": ["AXE_SLAM"]
+            "id": "goblin",
+            "name": "Goblin",
+            "hp": 50,
+            "mp": 10,
+            "atk": 10,
+            "def": 5,
+            "spd": 12,
+            "actions": ["attack_basic"],
+            "xp": 25
         }
     ],
     "actions": [
         {
-            "id": "ATTACK_ROOT",
-            "name": "ACT_ATTACK",
-            "children": ["PUNTA_CAT", "CONTUNDENTE_CAT"]
-        },
-        {
-            "id": "PUNTA_CAT",
-            "name": "CAT_PUNTA",
-            "children": ["MATITA_ACT", "COMPASSO_ACT"]
-        },
-        {
-            "id": "CONTUNDENTE_CAT",
-            "name": "CAT_CONTUNDENTE",
-            "children": ["DIARIO_ACT", "RIGHELLO_ACT"]
-        },
-        {
-            "id": "MATITA_ACT",
-            "name": "ACT_MATITA",
-            "damage": 15,
+            "id": "attack_basic",
+            "name": "Attacco Base",
+            "damage": 1.0,
             "cost": 0,
-            "desc": "Un colpo secco di matita HB."
+            "type": "physical"
         },
         {
-            "id": "COMPASSO_ACT",
-            "name": "ACT_COMPASSO",
-            "damage": 25,
+            "id": "precise_strike",
+            "name": "Colpo Preciso",
+            "damage": 1.5,
             "cost": 5,
-            "desc": "Punge sul vivo. Attenzione alle dita."
+            "type": "physical"
         },
         {
-            "id": "DIARIO_ACT",
-            "name": "ACT_DIARIO",
-            "damage": 10,
+            "id": "heavy_attack",
+            "name": "Attacco Potente",
+            "damage": 1.8,
+            "cost": 8,
+            "type": "physical"
+        },
+        {
+            "id": "fury",
+            "name": "Furia",
+            "damage": 2.5,
+            "cost": 15,
+            "type": "physical"
+        },
+        {
+            "id": "holy_shield",
+            "name": "Scudo Sacro",
+            "damage": 0,
+            "cost": 10,
+            "type": "buff",
+            "effect": "def_up",
+            "duration": 2
+        },
+        {
+            "id": "arcane_magic",
+            "name": "Magia Arcana",
+            "damage": 2.0,
+            "cost": 12,
+            "type": "magical"
+        },
+        {
+            "id": "shadow_summon",
+            "name": "Evoca Ombra",
+            "damage": 1.5,
+            "cost": 15,
+            "type": "magical",
+            "effect": "spd_up",
+            "duration": 3
+        },
+        {
+            "id": "defend",
+            "name": "Difendi",
+            "damage": 0,
             "cost": 0,
-            "desc": "Il peso della cultura (e dei compiti)."
+            "type": "defend"
         },
         {
-            "id": "RIGHELLO_ACT",
-            "name": "ACT_RIGHELLO",
-            "damage": 20,
-            "cost": 2,
-            "desc": "Uno schiaffo sonoro."
-        },
-        {
-            "id": "ITEM_ROOT",
-            "name": "ACT_ITEMS",
+            "id": "item_root",
+            "name": "Oggetto",
             "is_item_menu": true
         }
     ],
     "items": [
         {
-            "id": "CORNETTO",
-            "name": "ITEM_CORNETTO",
-            "heal": 30,
-            "speed_buff": 3,
-            "desc": "Cura HP e dà la carica mattutina."
-        },
-        {
-            "id": "CAFFE",
-            "name": "ITEM_CAFFE",
-            "mp_restore": 15,
-            "desc": "Rimuove il sonno e ridà energia mentale."
-        }
-    ],
-    "status_effects": [
-        {
-            "id": "DIZZY",
-            "name": "STATUS_DIZZY",
-            "confuse_chance": 0.2
-        },
-        {
-            "id": "TOSSE",
-            "name": "STATUS_TOSSE",
-            "dot": 5,
-            "accuracy_penalty": 0.1
+            "id": "potion",
+            "name": "Pozione",
+            "heal": 50,
+            "desc": "Recupera 50 HP."
         }
     ],
     "localization": {
         "IT": {
-            "TITLE_START": "SCUOLA DI CAVALIERI",
-            "TITLE_SUB": "Premi per iniziare il tuo destino",
-            "EXPLORE_MSG": "Corridoi della Scuola",
-            "ACT_ATTACK": "ATTACCA",
-            "ACT_ITEMS": "OGGETTI",
-            "CAT_PUNTA": "Arma da Punta",
-            "CAT_CONTUNDENTE": "Arma Contundente",
-            "ACT_MATITA": "Matita",
-            "ACT_COMPASSO": "Compasso",
-            "ACT_DIARIO": "Diario",
-            "ACT_RIGHELLO": "Righello",
-            "ITEM_CORNETTO": "Cornetto",
-            "ITEM_CAFFE": "Caffè",
-            "HERO_Mena": "Mena",
-            "ENEMY_GRAY": "Compagno Bullo",
-            "ENEMY_GREEN_AXE": "Guerriero dell'Ascia Verde",
-            "STATUS_DIZZY": "Vertigine",
-            "STATUS_TOSSE": "Tosse Scolastica"
-        },
-        "EN": {
-            "TITLE_START": "KNIGHT SCHOOL",
-            "TITLE_SUB": "Press to begin your destiny",
-            "EXPLORE_MSG": "School Corridors",
-            "ACT_ATTACK": "ATTACK",
-            "ACT_ITEMS": "ITEMS",
-            "CAT_PUNTA": "Piercing Weapon",
-            "CAT_CONTUNDENTE": "Blunt Weapon",
-            "ACT_MATITA": "Pencil",
-            "ACT_COMPASSO": "Compass",
-            "ACT_DIARIO": "Diary",
-            "ACT_RIGHELLO": "Ruler",
-            "ITEM_CORNETTO": "Croissant",
-            "ITEM_CAFFE": "Coffee",
-            "HERO_Mena": "Mena",
-            "ENEMY_GRAY": "Bully classmate",
-            "ENEMY_GREEN_AXE": "Green Axe Warrior"
+            "TITLE": "GDR MODULARE",
+            "START": "Premi un tasto per iniziare",
+            "SELECT_CLASS": "Scegli la tua classe",
+            "VICTORY": "Vittoria!",
+            "GAME_OVER": "Game Over",
+            "RETRY": "Premi R per riprovare",
+            "QUIT": "Premi Q per uscire"
         }
     }
 }
