@@ -1,0 +1,407 @@
+# classes.py – Classi personaggio, abilità e nemici
+# ─────────────────────────────────────────────────────────────────────────────
+import pygame
+import random
+from utils import WHITE, BLACK, RED, GOLD, ORANGE, PURPLE
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  ABILITÀ
+# ══════════════════════════════════════════════════════════════
+ 
+class Ability:
+    """
+    Rappresenta una singola abilità di classe.
+ 
+    effect_type:
+      'damage'       – danno fisico (ATK * power − DEF nemica)
+      'precise'      – danno fisico che ignora metà difesa nemica
+      'magic'        – danno magico puro (ignora DEF)
+      'double'       – attacca fisicamente due volte
+      'triple'       – attacca fisicamente tre volte (Evoca Ombra)
+      'defense_buff' – aumenta la propria difesa per <turns> turni
+      'heal'         – usa una pozione dalla borsa (+power HP)
+      'lifesteal'    – danno fisico + cura il giocatore di 20 HP
+      'poison'       – applica veleno al nemico (−10 HP/turno)
+    """
+ 
+    def __init__(self, name, mp_cost, description,
+                 effect_type, power, turns=0):
+        self.name        = name
+        self.mp_cost     = mp_cost
+        self.description = description
+        self.effect_type = effect_type
+        self.power       = power     # moltiplicatore ATK o valore fisso
+        self.turns       = turns     # durata buff (0 = istantaneo)
+ 
+ 
+# ─── Pool abilità per classe ──────────────────────────────────────────────────
+ 
+ABILITIES_AVVENTURIERO = [
+    Ability("Attacco Base",   0,  "Colpo standard",                    "damage",       1.0),
+    Ability("Colpo Preciso",  8,  "Ignora metà difesa del nemico",     "precise",      1.4),
+    Ability("Usa Pozione",    0,  "Recupera 30 HP (1 pozione)",        "heal",         30),
+    Ability("Difendi",        0,  "Dimezza danni subiti per 1 turno",  "defense_buff", 0.0, turns=1),
+]
+ 
+ABILITIES_GUERRIERO = [
+    Ability("Attacco Base",    0,  "Colpo standard",                   "damage",  1.0),
+    Ability("Attacco Potente", 10, "Colpo devastante ×2 ATK",          "damage",  2.0),
+    Ability("Furia",           15, "Due colpi consecutivi",            "double",  1.0),
+    Ability("Difendi",         0,  "Dimezza danni subiti per 1 turno", "defense_buff", 0.0, turns=1),
+]
+ 
+ABILITIES_CAVALIERE = [
+    Ability("Attacco Base",  0,  "Colpo standard",                     "damage",       1.0),
+    Ability("Scudo Sacro",   12, "Difesa ×2.5 per 2 turni",           "defense_buff", 0.0, turns=2),
+    Ability("Colpo Divino",  18, "Danno fisico + cura 20 HP",         "lifesteal",    1.2),
+    Ability("Difendi",       0,  "Dimezza danni subiti per 1 turno",  "defense_buff", 0.0, turns=1),
+]
+ 
+ABILITIES_TSYR = [
+    Ability("Attacco Base",    0,  "Colpo rapido (ATK ridotto)",         "damage",  0.8),
+    Ability("Magia Arcana",   14,  "Danno magico puro (ignora difesa)",  "magic",   1.8),
+    Ability("Evoca Ombra",    20,  "Tre rapidi colpi dell'ombra",        "triple",  0.7),
+    Ability("Veleno Oscuro",  16,  "Avvelena: nemico perde 10 HP/turno", "poison",  10),
+]
+ 
+ 
+# ─── Dati statistiche per classe ─────────────────────────────────────────────
+ 
+CLASS_DATA = {
+    "Avventuriero": {
+        "hp": 100, "mp": 60,  "atk": 18, "def_": 12, "spd": 14,
+        "color": (80,  175, 80),
+        "desc":  "Equilibrato in tutte le statistiche. Adatto ai principianti.",
+        "abilities": ABILITIES_AVVENTURIERO,
+    },
+    "Guerriero": {
+        "hp": 125, "mp": 40,  "atk": 28, "def_": 14, "spd": 10,
+        "color": (220, 75,  50),
+        "desc":  "Alto attacco fisico, difesa media. Elimina i nemici prima di essere colpito.",
+        "abilities": ABILITIES_GUERRIERO,
+    },
+    "Cavaliere": {
+        "hp": 145, "mp": 50,  "atk": 16, "def_": 28, "spd": 8,
+        "color": (95,  145, 230),
+        "desc":  "Alta difesa, attacco moderato. Resistente, quasi impossibile da abbattere.",
+        "abilities": ABILITIES_CAVALIERE,
+    },
+    "Tsyr": {
+        "hp": 80,  "mp": 100, "atk": 14, "def_": 8,  "spd": 24,
+        "color": (200, 75,  230),
+        "desc":  "Classe oscura: magia devastante e velocità soprannaturale. Fragile ma letale.",
+        "abilities": ABILITIES_TSYR,
+    },
+}
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  GIOCATORE
+# ══════════════════════════════════════════════════════════════
+ 
+class Player:
+    """
+    Istanza giocatore. Mantiene statistiche correnti,
+    posizione su mappa, e stato buff di combattimento.
+    """
+ 
+    def __init__(self, class_name):
+        d = CLASS_DATA[class_name]
+        self.class_name  = class_name
+        self.max_hp      = d["hp"]
+        self.max_mp      = d["mp"]
+        self.hp          = d["hp"]
+        self.mp          = d["mp"]
+        self.atk         = d["atk"]
+        self.def_        = d["def_"]
+        self.spd         = d["spd"]
+        self.color       = d["color"]
+        self.abilities   = d["abilities"]
+        # Progressione
+        self.xp          = 0
+        self.level       = 1
+        self.potions     = 3     # numero pozioni disponibili
+        # Stato combattimento
+        self.defense_buff_turns = 0
+        self.poisoned    = False
+        # Posizione su mappa (tile)
+        self.tile_x      = 14
+        self.tile_y      = 14
+ 
+    # ── Utilità ───────────────────────────────────────────────────────────
+ 
+    def is_alive(self):
+        return self.hp > 0
+ 
+    def effective_defense(self):
+        """Difesa effettiva tenendo conto del buff attivo."""
+        if self.defense_buff_turns > 0:
+            return int(self.def_ * 2.5)
+        return self.def_
+ 
+    # ── Combattimento ─────────────────────────────────────────────────────
+ 
+    def take_damage(self, raw):
+        """Applica danno fisico (ridotto dalla difesa effettiva)."""
+        dmg = max(1, raw - self.effective_defense())
+        self.hp = max(0, self.hp - dmg)
+        return dmg
+ 
+    def take_magic_damage(self, raw):
+        """Applica danno magico (ignora difesa fisica)."""
+        dmg = max(1, raw)
+        self.hp = max(0, self.hp - dmg)
+        return dmg
+ 
+    def heal(self, amount):
+        healed = min(int(amount), self.max_hp - self.hp)
+        self.hp += healed
+        return healed
+ 
+    def tick_buffs(self):
+        """Da chiamare ogni inizio turno del giocatore."""
+        if self.defense_buff_turns > 0:
+            self.defense_buff_turns -= 1
+ 
+    def tick_poison(self):
+        if self.poisoned:
+            self.hp = max(0, self.hp - 5)
+ 
+    def restore_mp(self, amount):
+        self.mp = min(self.max_mp, self.mp + amount)
+ 
+    # ── Progressione ──────────────────────────────────────────────────────
+ 
+    def gain_xp(self, amount):
+        """Aggiunge XP e scala di livello se necessario. Ritorna True se level-up."""
+        self.xp   += amount
+        leveled    = False
+        while self.xp >= self.xp_needed():
+            self.xp -= self.xp_needed()
+            self._level_up()
+            leveled = True
+        return leveled
+ 
+    def xp_needed(self):
+        return 50 * self.level
+ 
+    def _level_up(self):
+        self.level  += 1
+        self.max_hp += 12
+        self.max_mp += 6
+        self.atk    += 3
+        self.def_   += 2
+        self.hp      = self.max_hp
+        self.mp      = self.max_mp
+ 
+    # ── Rendering mappa ───────────────────────────────────────────────────
+ 
+    def draw_map(self, surface, pixel_x, pixel_y):
+        """
+        Disegna sprite semplice del giocatore sulla mappa
+        usando coordinate schermo (già compensate dalla camera).
+        """
+        cx, cy = pixel_x, pixel_y
+        c = self.color
+        # Gambe
+        pygame.draw.rect(surface, c, (cx - 9, cy + 10, 8,  14))
+        pygame.draw.rect(surface, c, (cx + 1, cy + 10, 8,  14))
+        # Corpo
+        pygame.draw.rect(surface, c, (cx - 11, cy - 5, 22, 18))
+        # Testa
+        pygame.draw.circle(surface, c, (cx, cy - 14), 12)
+        # Occhi
+        pygame.draw.circle(surface, WHITE, (cx - 4, cy - 16), 3)
+        pygame.draw.circle(surface, WHITE, (cx + 4, cy - 16), 3)
+        pygame.draw.circle(surface, BLACK, (cx - 4, cy - 16), 1)
+        pygame.draw.circle(surface, BLACK, (cx + 4, cy - 16), 1)
+        # Arma piccola
+        if self.class_name in ("Guerriero", "Cavaliere"):
+            pygame.draw.rect(surface, GOLD, (cx + 12, cy - 20, 4, 24))
+ 
+    # ── Rendering battaglia ───────────────────────────────────────────────
+ 
+    def draw_battle(self, surface, cx, cy):
+        """Sprite più grande per la schermata di combattimento."""
+        c = self.color
+        # Gambe
+        pygame.draw.rect(surface, c, (cx - 18, cy + 38, 14, 30))
+        pygame.draw.rect(surface, c, (cx + 4,  cy + 38, 14, 30))
+        # Stivali
+        pygame.draw.rect(surface, (c[0]//2, c[1]//2, c[2]//2),
+                         (cx - 20, cy + 56, 16, 14))
+        pygame.draw.rect(surface, (c[0]//2, c[1]//2, c[2]//2),
+                         (cx + 4,  cy + 56, 16, 14))
+        # Corpo (armatura)
+        pygame.draw.rect(surface, c,         (cx - 24, cy - 4, 48, 44))
+        pygame.draw.rect(surface, (c[0]//2, c[1]//2+20, c[2]//2+20),
+                         (cx - 16, cy + 5,  32, 26))
+        # Testa
+        pygame.draw.circle(surface, c, (cx, cy - 22), 24)
+        # Occhi
+        pygame.draw.circle(surface, WHITE, (cx - 9,  cy - 24), 6)
+        pygame.draw.circle(surface, WHITE, (cx + 9,  cy - 24), 6)
+        pygame.draw.circle(surface, BLACK, (cx - 9,  cy - 24), 3)
+        pygame.draw.circle(surface, BLACK, (cx + 9,  cy - 24), 3)
+        # Bocca
+        pygame.draw.arc(surface, BLACK,
+                        pygame.Rect(cx - 8, cy - 12, 16, 8), 3.14, 6.28, 2)
+        # Arma/oggetto per classe
+        if self.class_name == "Guerriero":
+            # Grande ascia
+            pygame.draw.rect(surface, GOLD,   (cx + 28, cy - 42, 8, 64))
+            pygame.draw.polygon(surface, GOLD,
+                                [(cx+36, cy-42), (cx+56, cy-26), (cx+36, cy-10)])
+        elif self.class_name == "Cavaliere":
+            # Scudo
+            pygame.draw.polygon(surface, (100, 140, 220),
+                                [(cx - 28, cy - 10), (cx - 50, cy + 10),
+                                 (cx - 50, cy + 35), (cx - 28, cy + 50)])
+            pygame.draw.polygon(surface, WHITE,
+                                [(cx - 28, cy - 10), (cx - 50, cy + 10),
+                                 (cx - 50, cy + 35), (cx - 28, cy + 50)], 3)
+            # Spada
+            pygame.draw.rect(surface, GOLD, (cx + 28, cy - 38, 6, 56))
+        elif self.class_name == "Tsyr":
+            # Bastone magico
+            pygame.draw.line(surface, (180, 60, 220),
+                             (cx + 26, cy - 48), (cx + 26, cy + 20), 5)
+            pygame.draw.circle(surface, (220, 130, 255), (cx + 26, cy - 48), 10)
+            pygame.draw.circle(surface, (255, 200, 255), (cx + 26, cy - 48), 5)
+        else:
+            # Avventuriero – spada corta
+            pygame.draw.rect(surface, GOLD, (cx + 26, cy - 30, 5, 48))
+            pygame.draw.rect(surface, (180, 180, 200), (cx + 18, cy - 14, 22, 6))
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  NEMICI
+# ══════════════════════════════════════════════════════════════
+ 
+ENEMY_POOL = [
+    {"name": "Goblin",             "hp": 50,  "atk": 10, "def_": 4,  "xp": 20,  "color": (75,  160, 55)},
+    {"name": "Scheletro",          "hp": 65,  "atk": 14, "def_": 6,  "xp": 30,  "color": (200, 195, 165)},
+    {"name": "Lupo Oscuro",        "hp": 78,  "atk": 16, "def_": 5,  "xp": 38,  "color": (75,  55,  110)},
+    {"name": "Troll della Palude", "hp": 130, "atk": 22, "def_": 14, "xp": 65,  "color": (95,  135, 55)},
+    {"name": "Drago Oscuro",       "hp": 190, "atk": 32, "def_": 20, "xp": 130, "color": (155, 18,  18)},
+]
+ 
+ 
+class Enemy:
+    """
+    Nemico con IA semplice.
+    Sotto il 30% HP usa attacco speciale potenziato.
+    """
+ 
+    def __init__(self, data):
+        self.name     = data["name"]
+        self.max_hp   = data["hp"]
+        self.hp       = data["hp"]
+        self.atk      = data["atk"]
+        self.def_     = data["def_"]
+        self.xp       = data["xp"]
+        self.color    = data["color"]
+        self.poisoned = False
+        self.defense_buff_turns = 0
+ 
+    def is_alive(self):
+        return self.hp > 0
+ 
+    def take_damage(self, raw):
+        """Danno fisico – ridotto dalla difesa."""
+        eff_def = self.def_ * 2 if self.defense_buff_turns > 0 else self.def_
+        dmg     = max(1, raw - eff_def)
+        self.hp = max(0, self.hp - dmg)
+        return dmg
+ 
+    def take_magic_damage(self, raw):
+        """Danno magico – ignora DEF fisica."""
+        dmg = max(1, raw)
+        self.hp = max(0, self.hp - dmg)
+        return dmg
+ 
+    def tick_poison(self):
+        if self.poisoned:
+            self.hp = max(0, self.hp - 10)
+ 
+    def choose_action(self):
+        """
+        Logica IA:
+          - HP < 30%: attacco speciale (×1.6, ignora parte difesa)
+          - Altrimenti: 70% attacco base, 30% difesa
+        """
+        if self.hp < self.max_hp * 0.3:
+            return "special"
+        return random.choices(["attack", "defend"], weights=[70, 30])[0]
+ 
+    def draw(self, surface, cx, cy):
+        """Sprite del nemico, dimensioni variabili in base agli HP massimi."""
+        c   = self.color
+        big = self.max_hp >= 100   # mostro grande se HP alto
+ 
+        scale = 1.4 if big else 1.0
+ 
+        # Zampe
+        lw = int(20 * scale)
+        lh = int(28 * scale)
+        lx = int(30 * scale)
+        pygame.draw.rect(surface, c, (cx - lx,     cy + int(44*scale), lw, lh))
+        pygame.draw.rect(surface, c, (cx + lx - lw//2, cy + int(44*scale), lw, lh))
+        # Artigli
+        for i in range(3):
+            off = i * int(6*scale)
+            pygame.draw.line(surface, c,
+                             (cx - lx + off,         cy + int(44*scale) + lh),
+                             (cx - lx + off - 3,     cy + int(44*scale) + lh + 10), 3)
+            pygame.draw.line(surface, c,
+                             (cx + lx - lw//2 + off, cy + int(44*scale) + lh),
+                             (cx + lx - lw//2 + off - 3, cy + int(44*scale) + lh + 10), 3)
+        # Corpo
+        bw = int(64 * scale)
+        bh = int(44 * scale)
+        pygame.draw.rect(surface, c, (cx - bw//2, cy + int(8*scale), bw, bh))
+        # Testa
+        hr = int(30 * scale)
+        pygame.draw.circle(surface, c, (cx, cy - int(16*scale)), hr)
+        # Corna (solo mostri grandi)
+        if big:
+            pygame.draw.polygon(surface, c,
+                                [(cx - int(20*scale), cy - int(40*scale)),
+                                 (cx - int(12*scale), cy - int(58*scale)),
+                                 (cx - int(4*scale),  cy - int(38*scale))])
+            pygame.draw.polygon(surface, c,
+                                [(cx + int(20*scale), cy - int(40*scale)),
+                                 (cx + int(12*scale), cy - int(58*scale)),
+                                 (cx + int(4*scale),  cy - int(38*scale))])
+        # Occhi (brillano di rosso)
+        er = int(9 * scale)
+        ex = int(12 * scale)
+        ey = int(20 * scale)
+        pygame.draw.circle(surface, (255, 40,  40),  (cx - ex, cy - ey), er)
+        pygame.draw.circle(surface, (255, 40,  40),  (cx + ex, cy - ey), er)
+        pygame.draw.circle(surface, BLACK, (cx - ex, cy - ey), er // 2)
+        pygame.draw.circle(surface, BLACK, (cx + ex, cy - ey), er // 2)
+        # Pupilla brillante
+        pygame.draw.circle(surface, (255, 200, 200),
+                           (cx - ex + 2, cy - ey - 2), max(1, er // 4))
+        pygame.draw.circle(surface, (255, 200, 200),
+                           (cx + ex + 2, cy - ey - 2), max(1, er // 4))
+        # Nome sopra sprite
+        # (il nome viene disegnato dal sistema HUD, non qui)
+ 
+ 
+def random_enemy(player_level=1):
+    """
+    Sceglie un nemico casuale scalato al livello corrente del giocatore.
+    I nemici più forti appaiono solo a livelli più alti.
+    """
+    max_idx = min(len(ENEMY_POOL) - 1, player_level // 2 + 1)
+    base    = random.choice(ENEMY_POOL[:max_idx + 1]).copy()
+ 
+    # Scala le statistiche leggermente con il livello
+    scale      = 1.0 + (player_level - 1) * 0.08
+    base["hp"]  = int(base["hp"]  * scale)
+    base["atk"] = int(base["atk"] * scale)
+ 
+    return Enemy(base)

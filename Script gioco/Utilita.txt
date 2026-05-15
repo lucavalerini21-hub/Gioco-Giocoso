@@ -1,0 +1,243 @@
+# utils.py – Costanti, colori e funzioni di utilità condivise
+# ─────────────────────────────────────────────────────────────────────────────
+import pygame
+import math
+import random
+ 
+# ══════════════════════════════════════════════════════════════
+#  COSTANTI DI SCHERMO
+# ══════════════════════════════════════════════════════════════
+SCREEN_WIDTH  = 800
+SCREEN_HEIGHT = 600
+FPS           = 60
+TITLE         = "Le Cronache di Tsyr – JRPG"
+ 
+# ══════════════════════════════════════════════════════════════
+#  PALETTE COLORI
+# ══════════════════════════════════════════════════════════════
+BLACK        = (0,   0,   0)
+WHITE        = (255, 255, 255)
+LIGHT_GRAY   = (180, 180, 180)
+DARK_GRAY    = (30,  30,  30)
+RED          = (200, 50,  50)
+GREEN        = (50,  180, 50)
+BLUE         = (50,  100, 200)
+GOLD         = (255, 215, 0)
+PURPLE       = (130, 50,  200)
+ORANGE       = (230, 120, 0)
+DARK_BLUE    = (10,  20,  60)
+PANEL_BG     = (15,  15,  40)
+ 
+# Colori HUD
+HP_RED       = (210, 55,  55)
+MP_BLUE      = (55,  100, 210)
+XP_GOLD      = (215, 175, 0)
+ 
+# Colori mappa
+GRASS_GREEN  = (34,  120, 34)
+DARK_GREEN   = (10,  80,  10)
+TREE_CROWN   = (20,  100, 20)
+TREE_BROWN   = (100, 65,  30)
+WATER_BLUE   = (25,  120, 210)
+SAND_YELLOW  = (205, 175, 130)
+STONE_GRAY   = (110, 110, 100)
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  FUNZIONI DI DISEGNO
+# ══════════════════════════════════════════════════════════════
+ 
+def draw_text(surface, text, font, color, x, y,
+              center=False, shadow=False):
+    """
+    Renderizza una stringa di testo sullo schermo.
+    Se shadow=True aggiunge ombra scura sfasata di 2px.
+    Se center=True usa (x,y) come centro del testo.
+    """
+    if shadow:
+        sh = font.render(text, True, BLACK)
+        rect_sh = sh.get_rect(center=(x + 2, y + 2)) if center \
+                  else sh.get_rect(topleft=(x + 2, y + 2))
+        surface.blit(sh, rect_sh)
+ 
+    surf = font.render(text, True, color)
+    rect = surf.get_rect(center=(x, y)) if center \
+           else surf.get_rect(topleft=(x, y))
+    surface.blit(surf, rect)
+    return rect
+ 
+ 
+def draw_bar(surface, x, y, w, h, current, maximum,
+             fill_color, bg=DARK_GRAY, border=LIGHT_GRAY):
+    """
+    Disegna una barra progresso (HP / MP / XP).
+    Usa angoli arrotondati per un look moderno.
+    """
+    pygame.draw.rect(surface, bg,    (x, y, w, h), border_radius=4)
+    if maximum > 0:
+        ratio = max(0.0, min(float(current) / float(maximum), 1.0))
+        fw    = int(ratio * w)
+        if fw > 0:
+            pygame.draw.rect(surface, fill_color, (x, y, fw, h),
+                             border_radius=4)
+    pygame.draw.rect(surface, border, (x, y, w, h), 2, border_radius=4)
+ 
+ 
+def create_gradient(width, height, top_color, bottom_color):
+    """Crea una Surface con gradiente verticale top→bottom."""
+    surf = pygame.Surface((width, height))
+    tc, bc = top_color, bottom_color
+    for y in range(height):
+        t = y / height
+        r = int(tc[0] * (1 - t) + bc[0] * t)
+        g = int(tc[1] * (1 - t) + bc[1] * t)
+        b = int(tc[2] * (1 - t) + bc[2] * t)
+        pygame.draw.line(surf, (r, g, b), (0, y), (width, y))
+    return surf
+ 
+ 
+def wrap_text(text, font, max_width):
+    """
+    Divide una stringa in righe che rispettano max_width pixel.
+    Ritorna una lista di stringhe.
+    """
+    words = text.split()
+    lines, current = [], ""
+    for word in words:
+        test = (current + " " + word).strip()
+        if font.size(test)[0] <= max_width:
+            current = test
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  CLASSE BUTTON
+# ══════════════════════════════════════════════════════════════
+ 
+class Button:
+    """
+    Bottone rettangolare con effetti hover e selected.
+    Usato nei menu e nel pannello azioni del combattimento.
+    """
+ 
+    def __init__(self, x, y, w, h, text, font,
+                 normal=(20, 20, 50),
+                 hover=(50, 50, 110),
+                 selected_color=(70, 40, 130),
+                 text_color=WHITE,
+                 border_color=GOLD,
+                 disabled=False):
+        self.rect          = pygame.Rect(x, y, w, h)
+        self.text          = text
+        self.font          = font
+        self.normal        = normal
+        self.hover_c       = hover
+        self.selected_c    = selected_color
+        self.text_color    = text_color
+        self.border_color  = border_color
+        self.hovered       = False
+        self.selected      = False
+        self.disabled      = disabled
+ 
+    def update(self, mouse_pos):
+        """Aggiorna lo stato hover; chiamare ogni frame."""
+        self.hovered = self.rect.collidepoint(mouse_pos) and not self.disabled
+ 
+    def draw(self, surface):
+        if self.disabled:
+            bg     = (25, 25, 35)
+            border = DARK_GRAY
+            tc     = DARK_GRAY
+        elif self.selected:
+            bg, border, tc = self.selected_c, WHITE, self.text_color
+        elif self.hovered:
+            bg, border, tc = self.hover_c, WHITE, self.text_color
+        else:
+            bg, border, tc = self.normal, self.border_color, self.text_color
+ 
+        pygame.draw.rect(surface, bg,     self.rect, border_radius=7)
+        pygame.draw.rect(surface, border, self.rect, 2, border_radius=7)
+ 
+        ts   = self.font.render(self.text, True, tc)
+        trec = ts.get_rect(center=self.rect.center)
+        surface.blit(ts, trec)
+ 
+    def clicked(self, event):
+        """
+        Ritorna True se questo bottone è stato cliccato nell'evento dato.
+        Usare dentro il loop eventi (non in update).
+        """
+        return (not self.disabled
+                and event.type == pygame.MOUSEBUTTONDOWN
+                and event.button == 1
+                and self.rect.collidepoint(event.pos))
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  REGISTRO MESSAGGI (log di combattimento)
+# ══════════════════════════════════════════════════════════════
+ 
+class MessageLog:
+    """
+    Coda FIFO di messaggi colorati.
+    Mantiene al massimo max_lines righe visibili.
+    """
+ 
+    def __init__(self, max_lines=5):
+        self.lines     = []          # lista di tuple (testo, colore)
+        self.max_lines = max_lines
+ 
+    def add(self, msg, color=WHITE):
+        self.lines.append((msg, color))
+        if len(self.lines) > self.max_lines:
+            self.lines.pop(0)
+ 
+    def draw(self, surface, font, x, y, line_height=22):
+        for i, (msg, color) in enumerate(self.lines):
+            draw_text(surface, msg, font, color, x, y + i * line_height)
+ 
+ 
+# ══════════════════════════════════════════════════════════════
+#  SISTEMA PARTICELLE
+# ══════════════════════════════════════════════════════════════
+ 
+class Particle:
+    """
+    Singola particella per effetti visivi di impatto / magia.
+    Segue fisica semplice: velocità + gravità.
+    """
+ 
+    def __init__(self, x, y, color, vx=0.0, vy=-2.0, life=40):
+        self.x        = float(x)
+        self.y        = float(y)
+        self.vx       = vx
+        self.vy       = vy
+        self.color    = color
+        self.life     = life
+        self.max_life = life
+ 
+    def update(self):
+        self.x   += self.vx
+        self.y   += self.vy
+        self.vy  += 0.12       # gravità leggera
+        self.vx  *= 0.97       # attrito aria
+        self.life -= 1
+ 
+    def draw(self, surface):
+        # La particella rimpicciolisce man mano che si estingue
+        size   = max(1, int(4 * (self.life / self.max_life)))
+        alpha  = int(255 * (self.life / self.max_life))
+        r, g, b = self.color
+        # Clamp colori
+        color  = (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
+        pygame.draw.rect(surface, color,
+                         (int(self.x) - size // 2,
+                          int(self.y) - size // 2,
+                          size, size))
+ 

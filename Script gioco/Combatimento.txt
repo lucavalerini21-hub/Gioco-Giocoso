@@ -1,0 +1,556 @@
+# combat.py – Sistema di combattimento a turni
+# ─────────────────────────────────────────────────────────────────────────────
+import pygame
+import random
+import math
+
+from utils import (
+    SCREEN_WIDTH, SCREEN_HEIGHT,
+    WHITE, BLACK, RED, GOLD, LIGHT_GRAY, DARK_GRAY,
+    PURPLE, ORANGE, HP_RED, MP_BLUE, XP_GOLD,
+    draw_text, draw_bar, create_gradient,
+    Button, MessageLog, Particle,
+)
+
+# ── Fasi del combattimento ────────────────────────────────────────────────────
+PHASE_PLAYER    = "player"       # il giocatore sceglie un'azione
+PHASE_ENEMY     = "enemy"        # il nemico sta per agire (delay animativo)
+PHASE_VICTORY   = "victory"      # battaglia vinta
+PHASE_DEFEAT    = "defeat"       # battaglia persa
+
+
+class CombatState:
+    """
+    Gestisce interamente un combattimento.
+    Il metodo handle_event() ritorna stringe-segnale per main.py:
+      'victory'  → tornare alla mappa
+      'restart'  → ricominciare il gioco
+      'quit'     → tornare al menu principale
+    """
+
+    # ── Costruttore ──────────────────────────────────────────────────────
+
+    def __init__(self, player, enemy, fonts):
+        self.player = player
+        self.enemy  = enemy
+        self.font_l = fonts["large"]
+        self.font_m = fonts["medium"]
+        self.font_s = fonts["small"]
+
+        # Stato
+        self.phase      = PHASE_PLAYER
+        self.turn_num   = 1
+        self.result     = None       # 'victory' | 'defeat'
+        self.xp_gained  = 0
+        self.leveled_up = False
+
+        # Animazione nemico (delay prima del suo turno)
+        self.enemy_delay = 0
+
+        # Flash schermo all'impatto
+        self.flash_timer = 0
+        self.flash_color = (255, 255, 255)
+
+        # Effetti particelle
+        self.particles: list[Particle] = []
+
+        # Shake schermo
+        self.shake_timer = 0
+        self.shake_x     = 0
+        self.shake_y     = 0
+
+        # Log messaggi
+        self.log = MessageLog(max_lines=5)
+
+        # ── Sfondo battaglia ─────────────────────────────────────────
+        self.bg_base = create_gradient(SCREEN_WIDTH, SCREEN_HEIGHT,
+                                       (18, 8, 50), (70, 25, 90))
+        # stelle pre-generate (fisso per non chiamare random.seed ogni frame)
+        rng          = random.Random(77)
+        self.stars   = [(rng.randint(0, SCREEN_WIDTH),
+                         rng.randint(0, SCREEN_HEIGHT // 2),
+                         rng.randint(1, 3)) for _ in range(45)]
+
+        # ── Pedana ────────────────────────────────────────────────────
+        # Superfici rettangolari colorate simulano il terreno di battaglia
+        self.floor_surf = pygame.Surface((SCREEN_WIDTH, 120), pygame.SRCALPHA)
+        for i in range(120):
+            alpha = int(120 * (1 - i / 120))
+            color = (40, 20, 80, alpha)
+            pygame.draw.line(self.floor_surf, color,
+                             (0, i), (SCREEN_WIDTH, i))
+
+        # ── Bottoni abilità ───────────────────────────────────────────
+        self._build_buttons()
+
+        # Messaggio iniziale
+        self.log.add(f"  ⚔  Appare {enemy.name}!  Preparati!", GOLD)
+
+    # ── Bottoni menu combattimento ────────────────────────────────────────
+
+    def _build_buttons(self):
+        """
+        Crea 4 bottoni in griglia 2×2 basati sulle abilità della classe.
+        La posizione è fissa nella metà destra bassa dello schermo.
+        """
+        abilities = self.player.abilities
+        n         = len(abilities)          # sempre 4 nel nostro design
+        bw, bh    = 178, 44
+        gap       = 8
+        cols      = 2
+
+        total_w   = cols * bw + (cols - 1) * gap
+        start_x   = SCREEN_WIDTH // 2 - total_w // 2
+        start_y   = SCREEN_HEIGHT - 106    # 2 righe × (44+8) + margine
+
+        self.buttons = []
+        for i, ab in enumerate(abilities):
+            col = i % cols
+            row = i // cols
+            x   = start_x + col * (bw + gap)
+            y   = start_y + row * (bh + gap)
+
+            # Etichetta: nome + [MP]
+            label = ab.name
+            if ab.mp_cost > 0:
+                label += f"  [{ab.mp_cost}MP]"
+            elif ab.effect_type == "heal":
+                label += f"  [x{self.player.potions}]"
+
+            btn = Button(x, y, bw, bh, label, self.font_s,
+                         normal=(18, 18, 48),
+                         hover=(50, 40, 100),
+                         selected_color=(80, 50, 140))
+            self.buttons.append(btn)
+
+    def _refresh_button_labels(self):
+        """Aggiorna label pozioni (numero cambia durante il gioco)."""
+        for i, (ab, btn) in enumerate(zip(self.player.abilities, self.buttons)):
+            label = ab.name
+            if ab.mp_cost > 0:
+                label += f"  [{ab.mp_cost}MP]"
+            elif ab.effect_type == "heal":
+                label += f"  [x{self.player.potions}]"
+            btn.text = label
+
+    # ── Loop principale ───────────────────────────────────────────────────
+
+    def handle_event(self, event):
+        """
+        Gestisce input utente e ritorna segnale a main.py se necessario.
+        """
+        # ── Schermata fine battaglia ──────────────────────────────────
+        if self.phase == PHASE_VICTORY:
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                return "victory"
+
+        if self.phase == PHASE_DEFEAT:
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_r:
+                    return "restart"
+                if event.key in (pygame.K_q, pygame.K_ESCAPE):
+                    return "quit"
+            # Click sui bottoni defeat
+            for btn in getattr(self, 'defeat_buttons', []):
+                if btn.clicked(event):
+                    return btn.text.lower()[:7]   # 'restart' o 'quit'
+
+        # ── Turno giocatore ──────────────────────────────────────────
+        if self.phase == PHASE_PLAYER:
+            for i, btn in enumerate(self.buttons):
+                if btn.clicked(event):
+                    self._use_ability(i)
+                    return None
+
+        return None
+
+    def update(self):
+        """Aggiorna animazioni, delay nemico, stato hover bottoni."""
+        # Hover bottoni
+        mouse = pygame.mouse.get_pos()
+        for btn in self.buttons:
+            btn.update(mouse)
+        for btn in getattr(self, 'defeat_buttons', []):
+            btn.update(mouse)
+
+        # Aggiorna particelle
+        self.particles = [p for p in self.particles if p.life > 0]
+        for p in self.particles:
+            p.update()
+
+        # Decrementa flash e shake
+        if self.flash_timer > 0:
+            self.flash_timer -= 1
+        if self.shake_timer > 0:
+            self.shake_timer -= 1
+            self.shake_x = random.randint(-4, 4)
+            self.shake_y = random.randint(-4, 4)
+        else:
+            self.shake_x = 0
+            self.shake_y = 0
+
+        # Turno nemico (con delay animativo)
+        if self.phase == PHASE_ENEMY:
+            self.enemy_delay -= 1
+            if self.enemy_delay <= 0:
+                self._enemy_turn()
+
+    # ══════════════════════════════════════════════════════
+    #  ABILITÀ GIOCATORE
+    # ══════════════════════════════════════════════════════
+
+    def _use_ability(self, idx):
+        ab = self.player.abilities[idx]
+
+        # ── Validazione ──────────────────────────────────────────────
+        if ab.mp_cost > 0 and self.player.mp < ab.mp_cost:
+            self.log.add("  ⚠  MP insufficienti!", (220, 120, 40))
+            return
+        if ab.effect_type == "heal" and self.player.potions <= 0:
+            self.log.add("  ⚠  Nessuna pozione rimasta!", (220, 120, 40))
+            return
+
+        # Consuma MP
+        self.player.mp = max(0, self.player.mp - ab.mp_cost)
+
+        # ── Effetti ──────────────────────────────────────────────────
+        if ab.effect_type == "damage":
+            raw = int(self.player.atk * ab.power)
+            dmg = self.enemy.take_damage(raw)
+            self.log.add(f"  ⚔  {ab.name}: {dmg} danni!", WHITE)
+            self._hit_effect(560, 215, RED, 10)
+
+        elif ab.effect_type == "precise":
+            # Ignora metà difesa nemica
+            saved = self.enemy.def_
+            self.enemy.def_ = max(0, saved // 2)
+            raw = int(self.player.atk * ab.power)
+            dmg = self.enemy.take_damage(raw)
+            self.enemy.def_ = saved
+            self.log.add(f"  🎯  {ab.name}: {dmg} danni precisi!", (255, 220, 80))
+            self._hit_effect(560, 215, ORANGE, 12)
+
+        elif ab.effect_type == "magic":
+            raw = int(self.player.atk * ab.power)
+            dmg = self.enemy.take_magic_damage(raw)
+            self.log.add(f"  ✨  {ab.name}: {dmg} danni magici!", (200, 140, 255))
+            self._hit_effect(560, 215, PURPLE, 18)
+
+        elif ab.effect_type == "double":
+            totale = 0
+            for _ in range(2):
+                raw    = int(self.player.atk * ab.power)
+                totale += self.enemy.take_damage(raw)
+            self.log.add(f"  ⚔⚔  {ab.name}: 2 colpi → {totale} danni!", WHITE)
+            self._hit_effect(560, 215, ORANGE, 14)
+
+        elif ab.effect_type == "triple":
+            totale = 0
+            for _ in range(3):
+                raw    = int(self.player.atk * ab.power)
+                totale += self.enemy.take_damage(raw)
+            self.log.add(f"  👻  {ab.name}: 3 colpi → {totale} danni!", (180, 100, 255))
+            self._hit_effect(560, 215, PURPLE, 22)
+
+        elif ab.effect_type == "defense_buff":
+            self.player.defense_buff_turns += ab.turns
+            self.log.add(
+                f"  🛡  {ab.name}: difesa potenziata per "
+                f"{self.player.defense_buff_turns} turno/i!", (120, 160, 255))
+            self._hit_effect(175, 270, (120, 160, 255), 10)
+
+        elif ab.effect_type == "heal":
+            self.player.potions -= 1
+            healed = self.player.heal(int(ab.power))
+            self.log.add(
+                f"  💊  Pozione: +{healed} HP  "
+                f"(rimaste {self.player.potions})", (100, 230, 130))
+            self._hit_effect(175, 270, (100, 230, 130), 10)
+
+        elif ab.effect_type == "lifesteal":
+            raw    = int(self.player.atk * ab.power)
+            dmg    = self.enemy.take_damage(raw)
+            healed = self.player.heal(20)
+            self.log.add(f"  ⚔💚  {ab.name}: {dmg} danni, +{healed} HP!", (200, 255, 120))
+            self._hit_effect(560, 215, (200, 255, 120), 12)
+
+        elif ab.effect_type == "poison":
+            self.enemy.poisoned = True
+            self.log.add(f"  ☠  {ab.name}: {self.enemy.name} è avvelenato!", (120, 210, 90))
+            self._hit_effect(560, 215, (100, 220, 80), 14)
+
+        # ── Effetti veleno nemico (a fine turno giocatore) ────────────
+        if self.enemy.poisoned and self.enemy.is_alive():
+            prev = self.enemy.hp
+            self.enemy.tick_poison()
+            lost = prev - self.enemy.hp
+            if lost > 0:
+                self.log.add(f"  ☠  Veleno: {self.enemy.name} perde {lost} HP!", (120, 210, 90))
+
+        # ── Controllo vittoria immediata ──────────────────────────────
+        if not self.enemy.is_alive():
+            self._do_victory()
+            return
+
+        # ── Passa al turno nemico ─────────────────────────────────────
+        self.turn_num   += 1
+        self.phase       = PHASE_ENEMY
+        self.enemy_delay = 52   # ≈ 0.87 s a 60 FPS
+
+        self._refresh_button_labels()
+
+    # ══════════════════════════════════════════════════════
+    #  TURNO NEMICO
+    # ══════════════════════════════════════════════════════
+
+    def _enemy_turn(self):
+        # Decrementa buff difesa giocatore
+        self.player.tick_buffs()
+
+        action = self.enemy.choose_action()
+
+        if action == "attack":
+            dmg = self.player.take_damage(self.enemy.atk)
+            self.log.add(f"  💢  {self.enemy.name} attacca: {dmg} danni!", (220, 80, 80))
+            self._hit_effect(175, 270, RED, 10, shake=True)
+
+        elif action == "special":
+            raw = int(self.enemy.atk * 1.6)
+            dmg = self.player.take_damage(raw)
+            self.log.add(
+                f"  💥  {self.enemy.name} ATTACCO SPECIALE: {dmg} danni!",
+                (255, 120, 50))
+            self._hit_effect(175, 270, ORANGE, 18, shake=True)
+
+        elif action == "defend":
+            self.enemy.defense_buff_turns = 1
+            self.log.add(f"  🛡  {self.enemy.name} si mette in guardia!", (180, 180, 255))
+
+        # Veleno sul giocatore (se presente)
+        if self.player.poisoned:
+            self.player.tick_poison()
+            self.log.add("  ☠  Veleno: perdi 5 HP!", (220, 80, 80))
+
+        # ── Controlla sconfitta ───────────────────────────────────────
+        if not self.player.is_alive():
+            self._do_defeat()
+        else:
+            self.phase = PHASE_PLAYER
+
+    # ── Esiti battaglia ───────────────────────────────────────────────────
+
+    def _do_victory(self):
+        self.phase     = PHASE_VICTORY
+        self.result    = "victory"
+        self.xp_gained = self.enemy.xp
+        self.leveled_up = self.player.gain_xp(self.xp_gained)
+        self.log.add(f"  🏆  Vittoria! +{self.xp_gained} XP", GOLD)
+
+    def _do_defeat(self):
+        self.phase  = PHASE_DEFEAT
+        self.result = "defeat"
+        self.log.add("  💀  Sei stato sconfitto...", (200, 60, 60))
+        # Bottoni defeat
+        cx = SCREEN_WIDTH // 2
+        self.defeat_buttons = [
+            Button(cx - 165, 390, 150, 50, "Restart", self.font_m,
+                   border_color=(200, 80, 80)),
+            Button(cx + 15,  390, 150, 50, "Quit",    self.font_m,
+                   border_color=(150, 150, 150)),
+        ]
+
+    # ── Effetti visivi ────────────────────────────────────────────────────
+
+    def _hit_effect(self, cx, cy, color, count, shake=False):
+        """Genera particelle di impatto e flash schermo."""
+        for _ in range(count):
+            vx = random.uniform(-3.0, 3.0)
+            vy = random.uniform(-4.5, -0.8)
+            self.particles.append(Particle(cx, cy, color, vx, vy, life=42))
+        self.flash_timer = 8
+        self.flash_color = color
+        if shake:
+            self.shake_timer = 10
+
+    # ══════════════════════════════════════════════════════
+    #  RENDERING
+    # ══════════════════════════════════════════════════════
+
+    def draw(self, surface):
+        # Shake offset
+        ox, oy = self.shake_x, self.shake_y
+
+        # ── Sfondo ───────────────────────────────────────────────────
+        surface.blit(self.bg_base, (ox, oy))
+
+        # Stelle
+        for (sx, sy, sr) in self.stars:
+            pygame.draw.circle(surface, WHITE, (sx + ox, sy + oy), sr)
+
+        # Pedana (terreno combattimento)
+        surface.blit(self.floor_surf, (ox, SCREEN_HEIGHT - 120 + oy))
+
+        # ── Linea divisoria pedana ────────────────────────────────────
+        pygame.draw.line(surface, (100, 60, 150),
+                         (ox, SCREEN_HEIGHT - 120 + oy),
+                         (SCREEN_WIDTH + ox, SCREEN_HEIGHT - 120 + oy), 2)
+
+        # ── Sprite ───────────────────────────────────────────────────
+        # Giocatore a sinistra
+        self.player.draw_battle(surface, 175 + ox, 275 + oy)
+        # Nemico a destra
+        self.enemy.draw(surface, 560 + ox, 215 + oy)
+
+        # ── Particelle ───────────────────────────────────────────────
+        for p in self.particles:
+            p.draw(surface)
+
+        # ── Flash schermo ─────────────────────────────────────────────
+        if self.flash_timer > 0:
+            alpha = min(160, self.flash_timer * 20)
+            fs    = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            r, g, b = self.flash_color
+            fs.fill((r, g, b, alpha))
+            surface.blit(fs, (0, 0))
+
+        # ── HUD HP/MP ─────────────────────────────────────────────────
+        self._draw_hud(surface)
+
+        # ── Log messaggi ─────────────────────────────────────────────
+        log_y  = SCREEN_HEIGHT - 248
+        log_bg = pygame.Surface((SCREEN_WIDTH - 24, 118), pygame.SRCALPHA)
+        log_bg.fill((0, 0, 0, 145))
+        surface.blit(log_bg, (12, log_y))
+        self.log.draw(surface, self.font_s, 22, log_y + 6, line_height=22)
+
+        # ── Indicatore turno ─────────────────────────────────────────
+        draw_text(surface, f"Turno {self.turn_num}", self.font_s,
+                  (180, 180, 220), SCREEN_WIDTH - 10, 10,
+                  center=False)
+
+        # ── Azione dipendente dalla fase ──────────────────────────────
+        if self.phase == PHASE_PLAYER:
+            self._draw_action_menu(surface)
+        elif self.phase == PHASE_ENEMY:
+            # Testo animato "sta agendo"
+            dots = "." * (1 + (pygame.time.get_ticks() // 350) % 3)
+            draw_text(surface, f"{self.enemy.name} sta agendo{dots}",
+                      self.font_m, (255, 190, 100),
+                      SCREEN_WIDTH // 2, SCREEN_HEIGHT - 60, center=True)
+        elif self.phase == PHASE_VICTORY:
+            self._draw_victory(surface)
+        elif self.phase == PHASE_DEFEAT:
+            self._draw_defeat(surface)
+
+    # ── HUD ──────────────────────────────────────────────────────────────
+
+    def _draw_hud(self, surface):
+        p = self.player
+        e = self.enemy
+
+        # Pannello giocatore
+        pw, ph = 228, 106
+        pp = pygame.Surface((pw, ph), pygame.SRCALPHA)
+        pp.fill((0, 0, 0, 165))
+        surface.blit(pp, (8, 8))
+
+        draw_text(surface, f"{p.class_name}  Lv.{p.level}", self.font_s, GOLD, 16, 12)
+        draw_text(surface, f"HP  {p.hp}/{p.max_hp}", self.font_s, (220, 75, 75), 16, 30)
+        draw_bar(surface, 16, 45, 196, 12, p.hp, p.max_hp, HP_RED)
+        draw_text(surface, f"MP  {p.mp}/{p.max_mp}", self.font_s, (75, 115, 220), 16, 62)
+        draw_bar(surface, 16, 77, 196, 12, p.mp, p.max_mp, MP_BLUE)
+        # Indicatore buff difesa
+        if p.defense_buff_turns > 0:
+            draw_text(surface, f"🛡 Buff difesa: {p.defense_buff_turns}T",
+                      self.font_s, (120, 160, 255), 16, 95)
+
+        # Pannello nemico
+        ew, eh = 228, 80
+        ep = pygame.Surface((ew, eh), pygame.SRCALPHA)
+        ep.fill((0, 0, 0, 165))
+        surface.blit(ep, (SCREEN_WIDTH - ew - 8, 8))
+
+        nx = SCREEN_WIDTH - ew - 2
+        draw_text(surface, e.name,                 self.font_s, (220, 80, 80), nx, 12)
+        draw_text(surface, f"HP  {e.hp}/{e.max_hp}",self.font_s, (220, 80, 80), nx, 30)
+        draw_bar(surface, nx, 45, 196, 12, e.hp, e.max_hp, HP_RED)
+        if e.poisoned:
+            draw_text(surface, "☠ Avvelenato", self.font_s, (120, 210, 90), nx, 62)
+
+    # ── Menu azioni ──────────────────────────────────────────────────────
+
+    def _draw_action_menu(self, surface):
+        """Disegna il pannello menu con i bottoni abilità."""
+        # Sfondo pannello
+        mw    = 380
+        mh    = 120
+        mx    = SCREEN_WIDTH // 2 - mw // 2
+        my    = SCREEN_HEIGHT - mh - 8
+
+        mb = pygame.Surface((mw, mh), pygame.SRCALPHA)
+        mb.fill((8, 8, 30, 185))
+        surface.blit(mb, (mx, my))
+        pygame.draw.rect(surface, (80, 60, 140),
+                         (mx, my, mw, mh), 2, border_radius=6)
+
+        draw_text(surface, "— Scegli un'azione —",
+                  self.font_s, GOLD, SCREEN_WIDTH // 2, my + 8, center=True)
+
+        # Graying out bottoni non disponibili
+        for i, (ab, btn) in enumerate(zip(self.player.abilities, self.buttons)):
+            if ab.mp_cost > 0 and self.player.mp < ab.mp_cost:
+                btn.disabled = True
+            elif ab.effect_type == "heal" and self.player.potions <= 0:
+                btn.disabled = True
+            else:
+                btn.disabled = False
+            btn.draw(surface)
+
+    # ── Schermate finali ─────────────────────────────────────────────────
+
+    def _draw_victory(self, surface):
+        ov = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        ov.fill((0, 0, 0, 165))
+        surface.blit(ov, (0, 0))
+
+        cy = SCREEN_HEIGHT // 2 - 80
+        draw_text(surface, "VITTORIA!", self.font_l, GOLD,
+                  SCREEN_WIDTH // 2, cy, center=True, shadow=True)
+        draw_text(surface, f"Hai sconfitto {self.enemy.name}!",
+                  self.font_m, WHITE, SCREEN_WIDTH // 2, cy + 60, center=True)
+        draw_text(surface, f"+{self.xp_gained} XP guadagnati",
+                  self.font_m, XP_GOLD, SCREEN_WIDTH // 2, cy + 95, center=True)
+
+        # Barra XP
+        p  = self.player
+        bx = SCREEN_WIDTH // 2 - 140
+        draw_text(surface, f"XP: {p.xp}/{p.xp_needed()}",
+                  self.font_s, LIGHT_GRAY, SCREEN_WIDTH // 2, cy + 128, center=True)
+        draw_bar(surface, bx, cy + 142, 280, 14, p.xp, p.xp_needed(), XP_GOLD)
+
+        if self.leveled_up:
+            draw_text(surface, f"✨  LEVEL UP!  Sei ora Lv.{p.level}!",
+                      self.font_m, (180, 255, 180),
+                      SCREEN_WIDTH // 2, cy + 168, center=True)
+
+        draw_text(surface, "Premi un tasto per tornare alla mappa…",
+                  self.font_s, (160, 160, 160),
+                  SCREEN_WIDTH // 2, cy + 210, center=True)
+
+    def _draw_defeat(self, surface):
+        ov = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        ov.fill((0, 0, 0, 200))
+        surface.blit(ov, (0, 0))
+
+        cy = SCREEN_HEIGHT // 2 - 80
+        draw_text(surface, "GAME OVER", self.font_l, RED,
+                  SCREEN_WIDTH // 2, cy, center=True, shadow=True)
+        draw_text(surface, "Sei stato sconfitto in battaglia…",
+                  self.font_m, (200, 100, 100),
+                  SCREEN_WIDTH // 2, cy + 65, center=True)
+        draw_text(surface, "[R] Ricomincia       [Q] Menu principale",
+                  self.font_m, LIGHT_GRAY,
+                  SCREEN_WIDTH // 2, cy + 105, center=True)
+
+        for btn in getattr(self, 'defeat_buttons', []):
+            btn.draw(surface)

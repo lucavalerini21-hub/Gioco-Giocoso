@@ -1,0 +1,352 @@
+# map.py – Mappa di esplorazione con camera, tile e incontri casuali
+# ─────────────────────────────────────────────────────────────────────────────
+import pygame
+import random
+ 
+from utils import (
+    SCREEN_WIDTH, SCREEN_HEIGHT,
+    WHITE, BLACK, GOLD, LIGHT_GRAY, DARK_GRAY,
+    GRASS_GREEN, DARK_GREEN, TREE_CROWN, TREE_BROWN,
+    WATER_BLUE, SAND_YELLOW, STONE_GRAY,
+    HP_RED, MP_BLUE, XP_GOLD,
+    draw_text, draw_bar, create_gradient,
+)
+ 
+# ── Costanti mappa ────────────────────────────────────────────────────────────
+TILE_SIZE   = 40          # pixel per tile
+MAP_COLS    = 30          # larghezza mappa in tile
+MAP_ROWS    = 30          # altezza  mappa in tile
+ 
+# Tipi tile
+TILE_GRASS  = 0
+TILE_TREE   = 1
+TILE_WATER  = 2
+TILE_SAND   = 3
+TILE_STONE  = 4
+ 
+WALKABLE    = {TILE_GRASS, TILE_SAND}   # solo su questi si cammina
+ 
+# Frame di attesa tra un passo e l'altro (controlla la velocità)
+MOVE_COOLDOWN     = 10
+# Passi prima di poter triggerare un incontro casuale
+STEPS_PER_ENCOUNTER = 25
+ 
+ 
+def _gen_map():
+    """
+    Genera la griglia 30×30 con un seme fisso per riproducibilità.
+    Layout: erba, bordi acqua, fiume, sentiero sabbia, alberi sparsi.
+    """
+    rng  = random.Random(42)
+    grid = [[TILE_GRASS] * MAP_COLS for _ in range(MAP_ROWS)]
+ 
+    # ── Bordo acqua ──────────────────────────────────────────────────────
+    for c in range(MAP_COLS):
+        grid[0][c]          = TILE_WATER
+        grid[MAP_ROWS-1][c] = TILE_WATER
+    for r in range(MAP_ROWS):
+        grid[r][0]          = TILE_WATER
+        grid[r][MAP_COLS-1] = TILE_WATER
+ 
+    # ── Fiume orizzontale ────────────────────────────────────────────────
+    for c in range(4, 13):
+        grid[15][c] = TILE_WATER
+    for c in range(18, 27):
+        grid[15][c] = TILE_WATER
+ 
+    # ── Sentiero di sabbia ───────────────────────────────────────────────
+    for c in range(1, MAP_COLS - 1):
+        grid[10][c] = TILE_SAND
+    for r in range(1, MAP_ROWS - 1):
+        grid[r][14] = TILE_SAND
+ 
+    # ── Alberi sparsi ────────────────────────────────────────────────────
+    for _ in range(90):
+        r = rng.randint(1, MAP_ROWS - 2)
+        c = rng.randint(1, MAP_COLS - 2)
+        if grid[r][c] == TILE_GRASS:
+            grid[r][c] = TILE_TREE
+ 
+    # ── Pietre (decorative, non calpestabili) ────────────────────────────
+    for _ in range(20):
+        r = rng.randint(1, MAP_ROWS - 2)
+        c = rng.randint(1, MAP_COLS - 2)
+        if grid[r][c] == TILE_GRASS:
+            grid[r][c] = TILE_STONE
+ 
+    # ── Zona spawn libera intorno a (14,14) ──────────────────────────────
+    for dr in range(-3, 4):
+        for dc in range(-3, 4):
+            r = 14 + dr
+            c = 14 + dc
+            if 1 <= r < MAP_ROWS - 1 and 1 <= c < MAP_COLS - 1:
+                grid[r][c] = TILE_GRASS
+ 
+    # Garantisce che il sentiero sia percorribile
+    for r in range(1, MAP_ROWS - 1):
+        if grid[r][14] == TILE_TREE:
+            grid[r][14] = TILE_SAND
+ 
+    return grid
+ 
+ 
+class MapState:
+    """
+    Stato di esplorazione.
+    Il giocatore si muove tile per tile con WASD / tasti freccia.
+    Ogni STEPS_PER_ENCOUNTER passi su erba/sabbia, c'è il 65%
+    di probabilità di avviare un incontro casuale.
+    Esiste inoltre un nemico visibile fisso sulla mappa.
+    """
+ 
+    def __init__(self, player, font_small, font_medium):
+        self.player   = player
+        self.font_s   = font_small
+        self.font_m   = font_medium
+ 
+        self.grid     = _gen_map()
+ 
+        # Posizione giocatore in tile (usa player.tile_x/y come riferimento)
+        self.px = player.tile_x
+        self.py = player.tile_y
+ 
+        # Camera in pixel
+        self.cam_x = 0
+        self.cam_y = 0
+ 
+        # Contatore passi per incontri casuali
+        self.step_counter = 0
+ 
+        # Cooldown movimento (evita che lo sprite scivoli troppo veloce)
+        self.move_cd = 0
+ 
+        # Nemico visibile fisso sulla mappa (tile 20,12)
+        self.boss_tile  = (20, 12)
+        self.boss_alive = True
+ 
+        # Pre-calcola superfici tile
+        self._build_tile_cache()
+ 
+        # Toast – messaggio temporaneo a schermo
+        self.toast       = ""
+        self.toast_timer = 0
+ 
+        # Animazione passo (oscillazione verticale)
+        self.walk_anim   = 0
+        self.walk_frame  = 0
+ 
+        self._update_camera()
+ 
+    # ── Cache tile ────────────────────────────────────────────────────────
+ 
+    def _build_tile_cache(self):
+        """Pre-renderizza le Surface delle tile per efficienza."""
+        self.tile_surf = {}
+        ts = TILE_SIZE
+        for tile_type, base_color in [
+            (TILE_GRASS, GRASS_GREEN),
+            (TILE_SAND,  SAND_YELLOW),
+            (TILE_WATER, WATER_BLUE),
+            (TILE_TREE,  DARK_GREEN),
+            (TILE_STONE, STONE_GRAY),
+        ]:
+            surf = pygame.Surface((ts, ts))
+            surf.fill(base_color)
+            # Griglia sottile
+            pygame.draw.rect(surf, (0, 0, 0), (0, 0, ts, ts), 1)
+            self.tile_surf[tile_type] = surf
+ 
+    # ── Logica ───────────────────────────────────────────────────────────
+ 
+    def _is_walkable(self, col, row):
+        if col < 0 or col >= MAP_COLS or row < 0 or row >= MAP_ROWS:
+            return False
+        return self.grid[row][col] in WALKABLE
+ 
+    def _update_camera(self):
+        """Centra la camera sul giocatore."""
+        px_x = self.px * TILE_SIZE + TILE_SIZE // 2
+        px_y = self.py * TILE_SIZE + TILE_SIZE // 2
+        self.cam_x = px_x - SCREEN_WIDTH  // 2
+        self.cam_y = px_y - SCREEN_HEIGHT // 2
+        max_cx = MAP_COLS * TILE_SIZE - SCREEN_WIDTH
+        max_cy = MAP_ROWS * TILE_SIZE - SCREEN_HEIGHT
+        self.cam_x = max(0, min(self.cam_x, max_cx))
+        self.cam_y = max(0, min(self.cam_y, max_cy))
+ 
+    def update(self, keys):
+        """
+        Aggiorna logica mappa ogni frame.
+        Ritorna 'combat' se si triggera un incontro, altrimenti None.
+        """
+        # Decrementa cooldown e timer toast
+        if self.move_cd > 0:
+            self.move_cd -= 1
+        if self.toast_timer > 0:
+            self.toast_timer -= 1
+ 
+        # Movimento solo se cooldown scaduto
+        if self.move_cd == 0:
+            dx, dy = 0, 0
+            if keys[pygame.K_LEFT]  or keys[pygame.K_a]: dx = -1
+            if keys[pygame.K_RIGHT] or keys[pygame.K_d]: dx =  1
+            if keys[pygame.K_UP]    or keys[pygame.K_w]: dy = -1
+            if keys[pygame.K_DOWN]  or keys[pygame.K_s]: dy =  1
+ 
+            # Normalizza diagonali (nessuna diagonale: priorità verticale)
+            if dx != 0 and dy != 0:
+                dy = 0
+ 
+            if dx != 0 or dy != 0:
+                nc = self.px + dx
+                nr = self.py + dy
+                if self._is_walkable(nc, nr):
+                    self.px = nc
+                    self.py = nr
+                    self.player.tile_x = nc
+                    self.player.tile_y = nr
+                    self.step_counter += 1
+                    self.move_cd  = MOVE_COOLDOWN
+                    self.walk_anim += 1
+ 
+                    self._update_camera()
+ 
+                    # ── Collisione con nemico visibile ─────────────────
+                    if self.boss_alive and (self.px, self.py) == self.boss_tile:
+                        self._set_toast("⚔  Nemico! Battaglia imminente!")
+                        return "combat"
+ 
+                    # ── Incontro casuale (solo su erba, ogni N passi) ──
+                    tile_here = self.grid[self.py][self.px]
+                    if (tile_here == TILE_GRASS
+                            and self.step_counter >= STEPS_PER_ENCOUNTER):
+                        self.step_counter = 0
+                        if random.random() < 0.65:
+                            self._set_toast("⚔  Un nemico appare dal buio!")
+                            return "combat"
+ 
+        # Aggiorna frame animazione camminata
+        self.walk_frame = int(self.walk_anim * 0.4) % 4
+ 
+        return None
+ 
+    def _set_toast(self, msg, duration=100):
+        self.toast       = msg
+        self.toast_timer = duration
+ 
+    def notify_victory(self):
+        """Chiamato da main.py dopo la vittoria in battaglia."""
+        self.boss_alive   = False   # il nemico visibile scompare
+        self.step_counter = 0
+ 
+    # ── Rendering ────────────────────────────────────────────────────────
+ 
+    def draw(self, surface):
+        # ── Tile visibili ─────────────────────────────────────────────
+        start_c = max(0, self.cam_x // TILE_SIZE)
+        start_r = max(0, self.cam_y // TILE_SIZE)
+        end_c   = min(MAP_COLS, start_c + SCREEN_WIDTH  // TILE_SIZE + 2)
+        end_r   = min(MAP_ROWS, start_r + SCREEN_HEIGHT // TILE_SIZE + 2)
+ 
+        for row in range(start_r, end_r):
+            for col in range(start_c, end_c):
+                t  = self.grid[row][col]
+                sx = col * TILE_SIZE - self.cam_x
+                sy = row * TILE_SIZE - self.cam_y
+ 
+                surface.blit(self.tile_surf[t], (sx, sy))
+ 
+                # Decorazioni extra per le tile speciali
+                if t == TILE_TREE:
+                    # Tronco
+                    pygame.draw.rect(surface, TREE_BROWN,
+                                     (sx + TILE_SIZE//2 - 4,
+                                      sy + TILE_SIZE//2 + 4, 8, 14))
+                    # Foglie (cerchio verde)
+                    pygame.draw.circle(surface, TREE_CROWN,
+                                       (sx + TILE_SIZE//2,
+                                        sy + TILE_SIZE//2 - 4), 14)
+                elif t == TILE_STONE:
+                    # Pietra rotonda
+                    pygame.draw.ellipse(surface, (140, 135, 120),
+                                        (sx + 8, sy + 12, 24, 18))
+                    pygame.draw.ellipse(surface, (90, 85, 80),
+                                        (sx + 8, sy + 12, 24, 18), 2)
+                elif t == TILE_WATER:
+                    # Riflesso animato (oscillazione lenta)
+                    tick = pygame.time.get_ticks() // 600
+                    for wave in range(3):
+                        wy = sy + 12 + wave * 10 + (tick % 2) * 3
+                        pygame.draw.line(surface, (80, 160, 240),
+                                         (sx + 4, wy), (sx + TILE_SIZE - 4, wy), 2)
+ 
+        # ── Nemico visibile (esclamativo rosso lampeggiante) ──────────
+        if self.boss_alive:
+            bc, br = self.boss_tile
+            bsx    = bc * TILE_SIZE - self.cam_x + TILE_SIZE // 2
+            bsy    = br * TILE_SIZE - self.cam_y + TILE_SIZE // 2
+            if -20 <= bsx <= SCREEN_WIDTH + 20 and -20 <= bsy <= SCREEN_HEIGHT + 20:
+                pulse  = abs(int(pygame.time.get_ticks() / 300) % 10 - 5)
+                radius = 16 + pulse
+                pygame.draw.circle(surface, (180, 20, 20), (bsx, bsy), radius)
+                pygame.draw.circle(surface, (255, 80, 80), (bsx, bsy), radius - 4)
+                draw_text(surface, "!", self.font_m, WHITE, bsx, bsy, center=True)
+ 
+        # ── Sprite giocatore ─────────────────────────────────────────
+        px_x = self.px * TILE_SIZE - self.cam_x + TILE_SIZE // 2
+        px_y = self.py * TILE_SIZE - self.cam_y + TILE_SIZE // 2
+        # Bobbing verticale durante il movimento
+        bob = [0, -2, 0, 2][self.walk_frame]
+        self.player.draw_map(surface, px_x, px_y + bob)
+ 
+        # ── HUD ──────────────────────────────────────────────────────
+        self._draw_hud(surface)
+ 
+        # ── Istruzioni mini ──────────────────────────────────────────
+        draw_text(surface, "WASD / ↑↓←→ per muoverti",
+                  self.font_s, (160, 160, 160), SCREEN_WIDTH - 10, SCREEN_HEIGHT - 20,
+                  center=False)
+ 
+        # ── Toast ────────────────────────────────────────────────────
+        if self.toast_timer > 0:
+            alpha = min(255, self.toast_timer * 5)
+            ts    = self.font_m.render(self.toast, True, GOLD)
+            tw    = ts.get_width()
+            # Riquadro semi-trasparente sotto il testo
+            bg = pygame.Surface((tw + 20, 34), pygame.SRCALPHA)
+            bg.fill((0, 0, 0, 140))
+            surface.blit(bg, (SCREEN_WIDTH // 2 - tw // 2 - 10, 60))
+            surface.blit(ts, (SCREEN_WIDTH // 2 - tw // 2, 63))
+ 
+    def _draw_hud(self, surface):
+        """Pannello informazioni giocatore in alto a sinistra."""
+        panel_w, panel_h = 248, 108
+        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+        panel.fill((0, 0, 0, 165))
+        surface.blit(panel, (8, 8))
+ 
+        p = self.player
+        draw_text(surface, f"{p.class_name}  Lv.{p.level}",
+                  self.font_s, GOLD, 16, 12)
+        # HP
+        draw_text(surface, f"HP  {p.hp}/{p.max_hp}",
+                  self.font_s, (220, 70, 70), 16, 30)
+        draw_bar(surface, 16, 46, 218, 12, p.hp, p.max_hp, HP_RED)
+        # MP
+        draw_text(surface, f"MP  {p.mp}/{p.max_mp}",
+                  self.font_s, (70, 110, 220), 16, 62)
+        draw_bar(surface, 16, 78, 218, 12, p.mp, p.max_mp, MP_BLUE)
+        # Pozioni
+        draw_text(surface, f"Pozioni: {p.potions}",
+                  self.font_s, (150, 220, 150), 16, 94)
+ 
+        # Indicatore passi
+        step_ratio = min(1.0, self.step_counter / STEPS_PER_ENCOUNTER)
+        if step_ratio > 0:
+            iw = 80
+            bx = SCREEN_WIDTH - iw - 12
+            draw_text(surface, "Pericolo", self.font_s,
+                      (200, 100, 100), bx, 8)
+            draw_bar(surface, bx, 26, iw, 8, self.step_counter,
+                     STEPS_PER_ENCOUNTER, (220, 60, 60),
+                     bg=(20, 20, 20), border=(150, 50, 50))
